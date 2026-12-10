@@ -44,6 +44,10 @@
   .corners{display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(3,1fr);gap:2px;width:34px;height:34px}
   .corners button{border:0;border-radius:3px;background:var(--line);padding:0;cursor:pointer}
   .corners button[aria-pressed="true"]{background:var(--accent)}
+.texts{display:grid;grid-template-columns:1fr 1fr;gap:12px;max-width:520px}
+  .texts label{display:flex;flex-direction:column;gap:6px;font-size:14px;color:var(--muted);font-weight:600}
+  .texts input{font:16px/1.3 inherit;font-family:inherit;padding:12px 14px;border-radius:12px;border:1.5px solid var(--line);background:var(--card);color:var(--ink)}
+  .texts input:focus{outline:2px solid var(--accent);border-color:transparent}
   .hint{color:var(--muted);font-size:13px;margin-top:10px}
   .actions{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
   .btn{border:0;border-radius:999px;padding:15px 28px;font-size:17px;font-weight:700;cursor:pointer;
@@ -90,6 +94,15 @@
       <button class="shape" data-r="3:4" aria-pressed="false"><i style="width:17px;height:23px"></i>3:4</button>
       <button class="shape" data-r="4:3" aria-pressed="true"><i style="width:23px;height:17px"></i>4:3</button>
     </div>
+  </section>
+
+  <section>
+    <h2>Text (optional)</h2>
+    <div class="texts">
+      <label>Left side<input id="tLeft" type="text" maxlength="24" placeholder="my 2026" autocomplete="off"></label>
+      <label>Right side<input id="tRight" type="text" maxlength="24" placeholder="recap" autocomplete="off"></label>
+    </div>
+    <p class="hint">Leave empty for no text. It stays on the whole video, in the middle.</p>
   </section>
 
   <section id="orderSec" hidden>
@@ -179,6 +192,7 @@ function autoCorner(p, i) {
     // jump around: never the same spot or a spot next to the last one, avoid the one before that too
     if (prev >= 0 && Math.max(Math.abs(GRID[ci][0] - GRID[prev][0]), Math.abs(GRID[ci][1] - GRID[prev][1])) <= 1) score += 1e6;
     if (ci === prev2) score += 1e5;
+    if ((ci === 3 || ci === 4) && (txt()[0] || txt()[1])) score += 1e7;   // text sits there
     if (score < bestScore) { bestScore = score; best = ci; }
   });
   p.corner = best;
@@ -206,6 +220,21 @@ function drawLevel(ctx, k, ox, oy, sc, W, H, depth) {
     const [cx, cy] = CORNERS[photos[k].corner];
     drawLevel(ctx, k - 1, ox + (cx * W - F * W / 2) * sc, oy + (cy * H - F * H / 2) * sc, sc * F, W, H, depth - 1);
   }
+}
+const txt = () => [$("tLeft").value.trim(), $("tRight").value.trim()];
+function drawText(ctx, W, H) {                    // white words, left and right, in the middle of the frame
+  const [L, R] = txt(); if (!L && !R) return;
+  const m = W * 0.05, maxW = W * 0.40;
+  let size = Math.round(Math.min(W, H) * 0.085);
+  const font = sz => `700 ${sz}px "Helvetica Neue", Helvetica, Arial, sans-serif`;
+  ctx.font = font(size);
+  const widest = Math.max(ctx.measureText(L).width, ctx.measureText(R).width);
+  if (widest > maxW) size = Math.floor(size * maxW / widest);
+  ctx.save(); ctx.font = font(size); ctx.fillStyle = "#fff"; ctx.textBaseline = "middle";
+  if (ctx.letterSpacing !== undefined) ctx.letterSpacing = `${-size * 0.03}px`;
+  ctx.textAlign = "left"; if (L) ctx.fillText(L, m, H / 2);
+  ctx.textAlign = "right"; if (R) ctx.fillText(R, W - m, H / 2);
+  ctx.restore();
 }
 function drawState(ctx, st, W, H) {
   if (st.full != null) { drawLevel(ctx, st.full, 0, 0, 1, W, H, 1); return; }
@@ -239,6 +268,7 @@ function render() {
     const c = document.createElement("canvas"); c.width = 300; c.height = Math.round(300 * H / W);
     const ctx = c.getContext("2d"); const [sx, sy, sw, sh] = cropRect(p, W, H);
     ctx.drawImage(p.bmp, sx, sy, sw, sh, 0, 0, c.width, c.height);
+    drawText(ctx, c.width, c.height);
     if (i > 0) {                                  // show where the previous photo will sit
       const [cx, cy] = CORNERS[p.corner];
       ctx.fillStyle = "rgba(255,255,255,.85)";
@@ -308,6 +338,7 @@ document.querySelectorAll(".shape").forEach(b => b.onclick = () => {
   resetResult(); render();
 });
 
+let tt; ["tLeft", "tRight"].forEach(id => $(id).addEventListener("input", () => { clearTimeout(tt); tt = setTimeout(() => { resetResult(); render(); }, 250); }));
 /* ---------- create + download ---------- */
 $("download").addEventListener("click", async e => {
   if (!lastBlob) return;
@@ -363,7 +394,7 @@ $("create").onclick = async () => {
     for (let f = 0; f < total; f++) {
       if (err) throw err;
       let s = seg; while (s + 1 < tl.length && tl[s + 1].t <= f) s++;
-      if (s !== seg || f === 0) { seg = s; ctx.fillStyle = "#000"; ctx.fillRect(0, 0, W, H); drawState(ctx, tl[seg].st, W, H); }
+      if (s !== seg || f === 0) { seg = s; ctx.fillStyle = "#000"; ctx.fillRect(0, 0, W, H); drawState(ctx, tl[seg].st, W, H); drawText(ctx, W, H); }
       const frame = new VideoFrame(canvas, { timestamp: Math.round(f * 1e6 / FPS), duration: Math.round(1e6 / FPS) });
       enc.encode(frame, { keyFrame: f % 60 === 0 }); frame.close();
       while (enc.encodeQueueSize > 6) await new Promise(r => setTimeout(r, 5));
