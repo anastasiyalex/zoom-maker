@@ -41,7 +41,7 @@
   .row{display:flex;justify-content:space-between;align-items:center;margin-top:8px;gap:6px}
   .btn-s{border:0;background:var(--soft);border-radius:9px;min-width:34px;height:32px;font-size:15px;cursor:pointer;color:var(--ink)}
   .btn-s:disabled{opacity:.3;cursor:default}
-  .corners{display:grid;grid-template-columns:1fr 1fr;gap:3px;width:34px;height:32px}
+  .corners{display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(3,1fr);gap:2px;width:34px;height:34px}
   .corners button{border:0;border-radius:3px;background:var(--line);padding:0;cursor:pointer}
   .corners button[aria-pressed="true"]{background:var(--accent)}
   .hint{color:var(--muted);font-size:13px;margin-top:10px}
@@ -96,7 +96,7 @@
     <h2>3. Put them in order</h2>
     <div class="grid" id="grid"></div>
     <p class="hint">Drag the photos or use the arrows to change the order. Tap a photo to choose what part of it to keep.
-      The little squares choose the corner where the previous photo sits.</p>
+      The little squares choose where the previous photo sits.</p>
   </section>
 
   <section>
@@ -126,7 +126,11 @@ const STEPS = [0, 5, 9, 14, 19];                  // cut, then 4 jumps ~150 ms a
 const SIZES = [0.82, 0.55, 0.37, 0.25, F];        // small picture size at the cut and each jump
 const PAUSE = 18;                                 // 0.6 s on each full picture
 const END_HOLD = 30;                              // 1 s on the last picture
-const CORNERS = [[0.18, 0.20], [0.82, 0.80], [0.82, 0.20], [0.18, 0.80]];
+// 8 spots around the edge (3x3 grid without the middle), a little off-grid so it feels hand-placed
+const CORNERS = [[0.17, 0.20], [0.47, 0.17], [0.83, 0.22],
+                 [0.16, 0.52],               [0.84, 0.46],
+                 [0.19, 0.80], [0.54, 0.83], [0.82, 0.79]];
+const GRID = [[0, 0], [1, 0], [2, 0], [0, 1], [2, 1], [0, 2], [1, 2], [2, 2]];   // column, row of each spot
 const RATIOS = { "9:16": [2160, 3840], "3:4": [2160, 2880], "4:3": [2880, 2160] };
 const L0 = Math.log(SIZES[0]), L1 = Math.log(F);
 const travel = s => { const v = (L0 - Math.log(s)) / (L0 - L1); return 1 - Math.pow(1 - v, 1.6); };
@@ -147,7 +151,7 @@ async function addFiles(files) {
     try {
       const bmp = await createImageBitmap(f);
       photos.push({ id: nextId++, bmp, w: bmp.width, h: bmp.height, fx: 0.5, fy: bmp.height > bmp.width ? 0.42 : 0.5,
-                    corner: (photos.length) % 4 });
+                    corner: 0 });
     } catch (e) { bad++; }
   }
   setStatus(bad ? `${bad} photo(s) could not be opened in this browser (HEIC photos open in Safari). Try saving them as JPG.` : "");
@@ -156,8 +160,9 @@ async function addFiles(files) {
 window.__addFiles = addFiles;                     // used for testing
 
 /* pick the calmest corner (sky, wall, sand) for the small picture, unless the person chose one */
-function autoCorner(p) {
+function autoCorner(p, i) {
   if (p.cornerManual) return;
+  const prev = i > 0 ? photos[i - 1].corner : -1, prev2 = i > 1 ? photos[i - 2].corner : -1;
   const [W, H] = RATIOS[ratio], [sx, sy, sw, sh] = cropRect(p, W, H);
   const n = 64, m = Math.round(n * H / W), c = new OffscreenCanvas(n, m), g = c.getContext("2d", { willReadFrequently: true });
   g.drawImage(p.bmp, sx, sy, sw, sh, 0, 0, n, m);
@@ -170,7 +175,10 @@ function autoCorner(p) {
     for (let y = Math.max(y0, 1); y < Math.min(y1, m - 1); y++) for (let x = Math.max(x0, 1); x < Math.min(x1, n - 1); x++) {
       s += Math.abs(lum(x, y) - lum(x - 1, y)) + Math.abs(lum(x, y) - lum(x, y - 1)); k++;
     }
-    const score = s / Math.max(k, 1);
+    let score = s / Math.max(k, 1);
+    // jump around: never the same spot or a spot next to the last one, avoid the one before that too
+    if (prev >= 0 && Math.max(Math.abs(GRID[ci][0] - GRID[prev][0]), Math.abs(GRID[ci][1] - GRID[prev][1])) <= 1) score += 1e6;
+    if (ci === prev2) score += 1e5;
     if (score < bestScore) { bestScore = score; best = ci; }
   });
   p.corner = best;
@@ -242,7 +250,8 @@ function render() {
     const left = btn("◀", () => move(i, -1), i === 0), right = btn("▶", () => move(i, 1), i === photos.length - 1);
     const del = btn("✕", () => { photos.splice(i, 1); resetResult(); render(); });
     const corners = document.createElement("div"); corners.className = "corners"; corners.title = "Corner for the previous photo";
-    [0, 2, 3, 1].forEach(ci => {                  // grid order: top-left, top-right, bottom-left, bottom-right
+    [0, 1, 2, 3, -1, 4, 5, 6, 7].forEach(ci => {  // 3x3 grid, the middle is empty
+      if (ci < 0) { corners.appendChild(document.createElement("span")); return; }
       const b = document.createElement("button"); b.setAttribute("aria-pressed", String(p.corner === ci));
       b.setAttribute("aria-label", "corner"); b.onclick = () => { p.corner = ci; p.cornerManual = true; resetResult(); render(); };
       corners.appendChild(b);
