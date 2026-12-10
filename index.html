@@ -48,6 +48,8 @@
   .texts label{display:flex;flex-direction:column;gap:6px;font-size:14px;color:var(--muted);font-weight:600}
   .texts input{font:16px/1.3 inherit;font-family:inherit;padding:12px 14px;border-radius:12px;border:1.5px solid var(--line);background:var(--card);color:var(--ink)}
   .texts input:focus{outline:2px solid var(--accent);border-color:transparent}
+.loop{display:flex;gap:10px;align-items:center;font-size:15px;cursor:pointer;max-width:560px}
+  .loop input{width:22px;height:22px;accent-color:var(--accent);flex:none}
   .hint{color:var(--muted);font-size:13px;margin-top:10px}
   .actions{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
   .btn{border:0;border-radius:999px;padding:15px 28px;font-size:17px;font-weight:700;cursor:pointer;
@@ -103,6 +105,11 @@
       <label>Right side<input id="tRight" type="text" maxlength="24" placeholder="recap" autocomplete="off"></label>
     </div>
     <p class="hint">Leave empty for no text. It stays on the whole video, in the middle.</p>
+  </section>
+
+  <section>
+    <h2>Loop</h2>
+    <label class="loop"><input id="loop" type="checkbox" checked> Zoom back into the first photo at the end, so the video plays round and round</label>
   </section>
 
   <section id="orderSec" hidden>
@@ -175,7 +182,8 @@ window.__addFiles = addFiles;                     // used for testing
 /* pick the calmest corner (sky, wall, sand) for the small picture, unless the person chose one */
 function autoCorner(p, i) {
   if (p.cornerManual) return;
-  const prev = i > 0 ? photos[i - 1].corner : -1, prev2 = i > 1 ? photos[i - 2].corner : -1;
+  const np = photos.length, back = j => (i - j >= 0 ? photos[i - j].corner : (isLoop() && np > j ? photos[np + i - j].corner : -1));
+  const prev = back(1), prev2 = back(2);
   const [W, H] = RATIOS[ratio], [sx, sy, sw, sh] = cropRect(p, W, H);
   const n = 64, m = Math.round(n * H / W), c = new OffscreenCanvas(n, m), g = c.getContext("2d", { willReadFrequently: true });
   g.drawImage(p.bmp, sx, sy, sw, sh, 0, 0, n, m);
@@ -208,8 +216,10 @@ function cropRect(p, W, H) {                      // part of photo p kept for a 
 }
 
 /* ---------- drawing ---------- */
+let seq = null;                                   // photos used for the video (plus the first again when looping)
+const isLoop = () => $("loop").checked && photos.length > 1;
 function drawLevel(ctx, k, ox, oy, sc, W, H, depth) {
-  const p = photos[k], [sx, sy, sw, sh] = cropRect(p, W, H);
+  const p = seq[k], [sx, sy, sw, sh] = cropRect(p, W, H);
   const dw = W * sc, dh = H * sc;
   // draw only the visible part of the photo, from the original pixels (sharp at 4K)
   const x0 = Math.max(ox, 0), y0 = Math.max(oy, 0), x1 = Math.min(ox + dw, W), y1 = Math.min(oy + dh, H);
@@ -217,7 +227,7 @@ function drawLevel(ctx, k, ox, oy, sc, W, H, depth) {
   const kx = sw / dw, ky = sh / dh;
   ctx.drawImage(p.bmp, sx + (x0 - ox) * kx, sy + (y0 - oy) * ky, (x1 - x0) * kx, (y1 - y0) * ky, x0, y0, x1 - x0, y1 - y0);
   if (k > 0 && depth > 0) {
-    const [cx, cy] = CORNERS[photos[k].corner];
+    const [cx, cy] = CORNERS[seq[k].corner];
     drawLevel(ctx, k - 1, ox + (cx * W - F * W / 2) * sc, oy + (cy * H - F * H / 2) * sc, sc * F, W, H, depth - 1);
   }
 }
@@ -239,7 +249,7 @@ function drawText(ctx, W, H) {                    // white words, left and right
 function drawState(ctx, st, W, H) {
   if (st.full != null) { drawLevel(ctx, st.full, 0, 0, 1, W, H, 1); return; }
   const k = st.k, size = st.size, u = travel(size);
-  const [cx, cy] = CORNERS[photos[k + 1].corner];
+  const [cx, cy] = CORNERS[seq[k + 1].corner];
   const sc = size / F;
   const Cx = W / 2 + (cx * W - W / 2) * u, Cy = H / 2 + (cy * H - H / 2) * u;
   const ox = Math.min(Math.max(Cx - cx * W * sc, W - W * sc), 0);
@@ -247,11 +257,13 @@ function drawState(ctx, st, W, H) {
   drawLevel(ctx, k + 1, ox, oy, sc, W, H, 1);
 }
 function timeline() {                             // [{start frame, state}], total frames
-  const tl = [{ t: 0, st: { full: 0 } }];
+  const loop = isLoop();
+  seq = loop ? [...photos, { ...photos[0] }] : photos;           // the extra one: first photo, last photo inside it
+  const tl = [{ t: 0, st: { full: loop ? seq.length - 1 : 0 } }];   // a loop starts on the frame it ends on
   let t = PAUSE;
-  for (let k = 0; k < photos.length - 1; k++) {
+  for (let k = 0; k < seq.length - 1; k++) {
     STEPS.forEach((o, j) => tl.push({ t: t + o, st: j === STEPS.length - 1 ? { full: k + 1 } : { k, size: SIZES[j] } }));
-    t += STEPS[STEPS.length - 1] + (k < photos.length - 2 ? PAUSE : END_HOLD);
+    t += STEPS[STEPS.length - 1] + (k < seq.length - 2 ? PAUSE : (loop ? 0 : END_HOLD));
   }
   return { tl, total: t };
 }
@@ -259,6 +271,7 @@ function timeline() {                             // [{start frame, state}], tot
 /* ---------- order grid ---------- */
 function render() {
   photos.forEach(autoCorner);
+  if (isLoop() && photos[0]) autoCorner(photos[0], 0);   // first photo also holds the last one (loop)
   $("orderSec").hidden = photos.length === 0;
   $("create").disabled = photos.length < 2;
   const grid = $("grid"); grid.innerHTML = "";
@@ -269,7 +282,7 @@ function render() {
     const ctx = c.getContext("2d"); const [sx, sy, sw, sh] = cropRect(p, W, H);
     ctx.drawImage(p.bmp, sx, sy, sw, sh, 0, 0, c.width, c.height);
     drawText(ctx, c.width, c.height);
-    if (i > 0) {                                  // show where the previous photo will sit
+    if (i > 0 || isLoop()) {                      // show where the previous photo will sit
       const [cx, cy] = CORNERS[p.corner];
       ctx.fillStyle = "rgba(255,255,255,.85)";
       ctx.fillRect((cx - F / 2) * c.width, (cy - F / 2) * c.height, F * c.width, F * c.height);
@@ -286,7 +299,7 @@ function render() {
       b.setAttribute("aria-label", "corner"); b.onclick = () => { p.corner = ci; p.cornerManual = true; resetResult(); render(); };
       corners.appendChild(b);
     });
-    if (i === 0) corners.style.visibility = "hidden";
+    if (i === 0 && !isLoop()) corners.style.visibility = "hidden";
     row.append(left, corners, del, right);
     card.append(c, num, row); grid.appendChild(card);
     card.addEventListener("dragstart", e => { card.classList.add("dragging"); e.dataTransfer.setData("text/plain", i); });
@@ -338,6 +351,7 @@ document.querySelectorAll(".shape").forEach(b => b.onclick = () => {
   resetResult(); render();
 });
 
+$("loop").addEventListener("change", () => { resetResult(); render(); });
 let tt; ["tLeft", "tRight"].forEach(id => $(id).addEventListener("input", () => { clearTimeout(tt); tt = setTimeout(() => { resetResult(); render(); }, 250); }));
 /* ---------- create + download ---------- */
 $("download").addEventListener("click", async e => {
